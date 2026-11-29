@@ -19,7 +19,8 @@ case "${1:-}" in
     for f in "$CONF"/*.env; do
       [ -e "$f" ] || continue
       n="$(basename "$f" .env)"
-      [ "$n" = offsite ] || echo "$n"
+      [ "$n" = offsite ] && continue
+      if grep -q -x 'APP_RETIRED=1' "$f"; then echo "$n (retired: no schedule, no alerts, dumps kept)"; else echo "$n"; fi
     done
     exit 0
     ;;

@@ -15,9 +15,18 @@
       app_backups_apps entry {{ item.name | default('?') }}: a name of a-z, 0-9 and dashes, a namespace,
       a database, auth secret or none, and dump and restore_test times
     quiet: true
-  loop: "{{ app_backups_apps }}"
+  loop: "{{ app_backups_apps + app_backups_retired }}"
   loop_control:
     label: "{{ item.name | default('?') }}"
+
+- name: No app is both backed up and retired
+  ansible.builtin.assert:
+    that:
+      - app_backups_apps | map(attribute='name') | list | intersect(app_backups_retired | map(attribute='name') | list) | length == 0
+    fail_msg: >-
+      in both app_backups_apps and app_backups_retired:
+      {{ app_backups_apps | map(attribute='name') | list | intersect(app_backups_retired | map(attribute='name') | list) | join(', ') }}
+    quiet: true
 
 - name: The rotation's arithmetic holds (tests/test-rotation.sh)
   ansible.builtin.command: bash {{ role_path }}/tests/test-rotation.sh
@@ -77,6 +86,7 @@
     group: "{{ host_user }}"
     mode: "0755"
 
+# A retired app's settings stay, marked retired, so its dumps can still be tested and restored.
 - name: Each app's settings (no secrets in them)
   ansible.builtin.template:
     src: app.env.j2
@@ -84,9 +94,9 @@
     owner: "{{ host_user }}"
     group: "{{ host_user }}"
     mode: "0600"
-  loop: "{{ app_backups_apps }}"
+  loop: "{{ app_backups_apps + (app_backups_retired | map('combine', {'retired': true}) | list) }}"
   loop_control:
-    label: "{{ item.name }}"
+    label: "{{ item.name }}{{ ' (retired)' if (item.retired | default(false)) else '' }}"
 
 # The recipient is a public key, but it is the host's business, not this public repo's: it is read
 # once from the file on mars that already holds it. Its private key is not on mars.
@@ -144,6 +154,17 @@
   loop: "{{ app_backups_apps }}"
   loop_control:
     label: "{{ item.name }} day {{ item.restore_test.weekday }} {{ item.restore_test.hour }}:{{ item.restore_test.minute }}"
+
+# A retired app's two entries come out by name. The exporter's list is app_backups_apps alone, so
+# the alerts stop watching it as well.
+- name: Take out a retired app's cron entries
+  ansible.builtin.cron:
+    name: "app-backup {{ item.0.name }} {{ item.1 }}"
+    user: "{{ host_user }}"
+    state: absent
+  loop: "{{ app_backups_retired | product(['backup', 'restore-test']) | list }}"
+  loop_control:
+    label: "{{ item.0.name }} {{ item.1 }}"
 
 # An app with no status file yet would read as "has not run" to the alerts within the hour. Its
 # first dump and restore test run here instead, and a failure shows below without stopping the
