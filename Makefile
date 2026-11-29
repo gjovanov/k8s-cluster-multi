@@ -117,6 +117,9 @@ registry-retention: ## Phase 17 (opt-in): weekly registry.roomler.ai retention j
 published-port-guard: ## Phase 18 (opt-in): container-published ports closed to the public interface unless listed (mars)
 	ansible-playbook $(PLAYBOOKS)/18-published-port-guard.yml
 
+app-backups: ## Phase 19 (opt-in): nightly MongoDB dumps of the apps on mars, restore tests, backup alerts by mail
+	ansible-playbook $(PLAYBOOKS)/19-app-backups.yml
+
 verify: ## Run verification script
 	bash $(SCRIPTS)/verify-cluster.sh
 

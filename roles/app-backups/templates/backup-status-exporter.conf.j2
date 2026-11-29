@@ -1,0 +1,10 @@
+# The backup jobs on this host that /usr/local/bin/backup-status-exporter.sh reports on.
+# Managed by ansible (roles/app-backups in k8s-cluster-multi).
+# <app> <task> <status file> <max age in seconds: older than this, the job counts as stopped>
+{% for app in app_backups_apps %}
+{{ app.name }} backup {{ app_backups_root }}/{{ app.name }}/status/backup.json 93600
+{{ app.name }} restore-test {{ app_backups_root }}/{{ app.name }}/status/restore-test.json 691200
+{% endfor %}
+{% for w in app_backups_watch %}
+{{ w.app }} {{ w.task }} {{ w.file }} {{ w.max_age }}
+{% endfor %}

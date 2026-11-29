@@ -1,0 +1,96 @@
+---
+# Nightly MongoDB dumps of the cluster's apps, taken on mars (phase 19, opt-in: `make app-backups`).
+# The design is TickyTack's backup scripts (its private deploy repo), made per app: a mongodump
+# run HERE, in a throwaway mongo:7 container through a port-forward, never inside mongodb-0; a
+# manifest of every collection's count; a rotation; an age-encrypted copy off mars; a weekly restore
+# into a throwaway mongod with the counts compared. README.md has the runbook.
+#
+# TickyTack and LGR keep their own jobs (tickytack-deploy, lgr-deploy). The status exporter below
+# watches theirs too, so every backup on mars alerts the same way.
+
+app_backups_root: "{{ home_dir }}/backups"
+app_backups_lib: "{{ home_dir }}/.local/lib/app-backups"
+app_backups_config: "{{ home_dir }}/.config/app-backups"
+app_backups_mongo_image: "mongo:7"
+
+# The age recipient every copy leaving mars is encrypted to. Its private key is NOT on mars and
+# must never be. It is read from this file on mars when ~/.config/app-backups/offsite.env does not
+# exist yet, never from this repo: the KEY=value line named below. (TickyTack's file holds LGR's
+# recipient, whose key is kept where LGR's backup runbook says.)
+app_backups_age_recipient_source: "{{ home_dir }}/.config/tickytack/backup.env"
+app_backups_age_recipient_key: TT_BACKUP_AGE_RECIPIENT
+
+# What must stay free on a remote after an upload. Below it the upload is skipped and the run says
+# "warn": the drive holds every app's copies, and one app filling it would starve the others.
+app_backups_offsite_min_free_bytes: 1073741824
+
+# One entry per app. Times are mars's local time (cron). auth: secret = root credentials from
+# <namespace>/mongodb-secret (MONGO_INITDB_ROOT_*); none = mongod runs without authentication.
+# required: collections that must hold documents, or the dump counts as failed (as does a database
+# with no collection at all: a wrong name, most likely). A dump with half the documents of the one
+# before, or fewer, is a warning, so an app that empties is reported.
+# keep_*: the rotation on mars; offsite_keep_*: the rotation on the remote, which can be shorter.
+app_backups_apps:
+  - name: roomler-ai
+    namespace: roomler-ai
+    database: roomler2
+    auth: secret
+    required: [users, tenants]
+    min_bytes: 1048576
+    keep_days: 14
+    keep_sunday_days: 35
+    offsite_remote: "gdrive:Roomler-AI/Backups"
+    # ~160 MB a dump: three days and two Sundays, under a gigabyte on a drive with little room.
+    offsite_keep_days: 3
+    offsite_keep_sunday_days: 14
+    restore_memory: 2g
+    dump: { hour: "2", minute: "10" }
+    restore_test: { weekday: "0", hour: "5", minute: "10" }
+  - name: roomler
+    namespace: roomler
+    database: roomlerdb
+    auth: none
+    required: [users]
+    min_bytes: 10240
+    keep_days: 14
+    keep_sunday_days: 35
+    offsite_remote: "gdrive:Roomler/Backups"
+    offsite_keep_days: 14
+    offsite_keep_sunday_days: 35
+    restore_memory: 1g
+    dump: { hour: "2", minute: "15" }
+    restore_test: { weekday: "0", hour: "5", minute: "20" }
+  # Empty since its volume was made again on 2026-05-04: 33 collections, no documents (the dump of
+  # 2026-02-25 in ~/ares-migration/backup/mongodb/ holds the 80 documents from before). Dumped
+  # anyway: the day it holds data, it is already backed up. Name its required collections then.
+  - name: bauleiter
+    namespace: bauleiter
+    database: bauleiter
+    auth: secret
+    required: []
+    min_bytes: 0
+    keep_days: 14
+    keep_sunday_days: 35
+    offsite_remote: "gdrive:Bauleiter/Backups"
+    offsite_keep_days: 14
+    offsite_keep_sunday_days: 35
+    restore_memory: 1g
+    dump: { hour: "2", minute: "20" }
+    restore_test: { weekday: "0", hour: "5", minute: "25" }
+
+# The host whose collector serves the backup metrics (its `instance` label in Prometheus).
+app_backups_metrics_instance: mars
+
+# Other backup jobs on mars the exporter watches, besides the apps above (each gets backup and
+# restore-test). max_age: how old the newest run may be before the job counts as stopped.
+app_backups_watch:
+  - { app: tickytack, task: backup, file: "{{ home_dir }}/backups/tickytack/status/backup.json", max_age: 93600 }
+  - { app: tickytack, task: restore-test, file: "{{ home_dir }}/backups/tickytack/status/restore-test.json", max_age: 691200 }
+  - { app: lgr, task: mongodb, file: "{{ home_dir }}/lgr-deploy/backup/status/backup-mongodb.json", max_age: 93600 }
+  # Hourly 07–20 only: the night's gap is eleven hours.
+  - { app: lgr, task: mongodb-delta, file: "{{ home_dir }}/lgr-deploy/backup/status/backup-mongodb-delta.json", max_age: 50400 }
+  - { app: lgr, task: drive, file: "{{ home_dir }}/lgr-deploy/backup/status/backup-drive.json", max_age: 93600 }
+  - { app: lgr, task: drive-verify, file: "{{ home_dir }}/lgr-deploy/backup/status/backup-drive-verify.json", max_age: 691200 }
+  - { app: lgr, task: uploads, file: "{{ home_dir }}/lgr-deploy/backup/status/backup-uploads.json", max_age: 93600 }
+  - { app: lgr, task: verify, file: "{{ home_dir }}/lgr-deploy/backup/status/verify.json", max_age: 93600 }
+  - { app: lgr, task: consolidate, file: "{{ home_dir }}/lgr-deploy/backup/status/backup-consolidate.json", max_age: 691200 }

@@ -1,0 +1,83 @@
+# Alerts on the backup jobs on mars (roles/app-backups). The metrics come from the status exporter
+# (files/backup-status-exporter.sh, root's cron, every five minutes) through the host's collector,
+# job bare-metal-hosts, and from kube-state-metrics for backups run as CronJobs in the cluster.
+# Every alert goes to the stack's one receiver, `email` (roles/monitoring), every four hours while
+# it lasts. Applied by roles/app-backups with kubectl; phase 13 does not render it.
+#
+# Before 2026-11-29 a backup that failed, or stopped being run at all, said so only in a status
+# file nobody read: roomler's stopped on 2026-09-04, when its crontab lines went missing, and was
+# found 86 days later. BackupStale is the alert for that case: a job that does not run writes no
+# failure.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: app-backups
+  namespace: {{ monitoring_namespace }}
+  labels:
+    release: {{ monitoring_helm_release }}
+spec:
+  groups:
+    - name: backups
+      rules:{% raw %}
+        - alert: BackupFailed
+          expr: backup_last_run_ok == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Backup {{ $labels.app }}/{{ $labels.task }} failed"
+            description: |
+              The newest run of {{ $labels.task }} for {{ $labels.app }} on {{ $labels.instance }} ended in
+              "fail", and stays so until a run goes through. On mars: `app-backup {{ $labels.app }} status`
+              (TickyTack and LGR: their status files, in /etc/backup-status-exporter.conf), and the log
+              next to it.
+        - alert: BackupWarning
+          expr: backup_last_run_warn == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Backup {{ $labels.app }}/{{ $labels.task }} went through with a warning"
+            description: |
+              The dump is there, but something is short: its offsite copy was skipped (no recipient
+              configured, or no room left on the remote), or it holds half the documents of the dump
+              before it, or fewer. Its status file says which.
+        # A job with no status file at all reports a last run at 0, so it fires here too.
+        - alert: BackupStale
+          expr: (time() - backup_last_run_timestamp_seconds) > backup_max_age_seconds
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Backup {{ $labels.app }}/{{ $labels.task }} has not run"
+            description: |
+              The newest run of {{ $labels.task }} for {{ $labels.app }} on {{ $labels.instance }} is older
+              than it may be, or there is no status file at all. Its cron entry is gone, or the job
+              dies before it writes a status: `crontab -l` and the job's log on the host.
+        - alert: BackupCronJobStale
+          expr: time() - kube_cronjob_status_last_successful_time{cronjob=~".*backup.*"} > 93600
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "CronJob {{ $labels.namespace }}/{{ $labels.cronjob }} has not succeeded for a day"
+            description: |
+              The backup CronJob {{ $labels.cronjob }} in {{ $labels.namespace }} last succeeded more than
+              26 hours ago: kubectl -n {{ $labels.namespace }} get jobs, and the newest job's logs.
+{% endraw %}
+        # The exporter itself. A collector that does not answer at all is the stack's TargetDown.
+        - alert: BackupStatusNotReporting
+          expr: |-
+            (time() - backup_status_exporter_last_run_timestamp_seconds > 1800)
+            or
+            (up{job="bare-metal-hosts", instance="{{ app_backups_metrics_instance }}"} == 1 unless on(instance) backup_status_exporter_last_run_timestamp_seconds)
+          for: 30m
+          labels:
+            severity: warning
+          annotations:{% raw %}
+            summary: "The backup status exporter on {{ $labels.instance }} is not reporting"
+            description: |
+              The collector answers, but the backup metrics are missing or more than half an hour old,
+              so no backup alert can fire. Check root's cron entry `backup-status-exporter` and
+              /var/log/backup-status-exporter.log on the host.
+{% endraw %}

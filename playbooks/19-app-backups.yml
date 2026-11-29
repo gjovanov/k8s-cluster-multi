@@ -1,0 +1,16 @@
+---
+# Phase 19: MongoDB backups of the cluster's apps, on mars — OPT-IN.
+#
+# Nightly dumps taken on mars (never inside mongodb-0), a rotation, an age-encrypted copy on the
+# drive, a weekly restore test into a throwaway mongod, and alerts by mail when a backup on mars
+# fails or stops running. Not imported by site.yml. Run explicitly:
+#
+#   make app-backups
+#
+# The runbook: roles/app-backups/README.md.
+
+- name: App backups (dumps, restore tests, alerts)
+  hosts: mars
+  become: true
+  roles:
+    - role: app-backups
