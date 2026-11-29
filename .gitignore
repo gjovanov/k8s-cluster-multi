@@ -24,6 +24,10 @@ logs/
 
 # Environment
 .env
+# and every copy of it (.env.bak-*, .env.old, ...): they hold the same values. .env.example is the
+# template, and tracked.
+.env.*
+!.env.example
 
 # Python
 __pycache__/
