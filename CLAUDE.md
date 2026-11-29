@@ -83,6 +83,10 @@ Diagnostic that nailed the 2026-05-01 outage: synthetic DHCP DISCOVER from a Pyt
 
 `roles/registry-retention` (phase 17, `make registry-retention`, opt-in) installs a weekly job on mars that keeps `latest` + the newest tag of every repo and garbage-collects the rest. Retention is per repo and knows nothing about who deploys what — coturn's DERP sidecar lives in the `roomler-ai` app repo. So the script never deletes an image the cluster references (any pod or workload template, by tag or digest), and **skips the garbage-collect while any referenced image is missing**: until a GC runs, a deleted image's layers are still on disk, and the tag comes back byte-identical by re-pushing its manifest from a node that has it cached (`sudo ctr -n k8s.io content get <manifest digest>` on the worker → `PUT /v2/<repo>/manifests/<tag>`). That is how `lgr-qa`'s image and coturn's DERP image were restored on 2026-09-25/26, after the 2026-09-20 run had deleted both from under running pods. Preview a run with `DRY_RUN=1 ~/.local/bin/registry-retention.sh 1`.
 
+## App backups (MongoDB, on mars)
+
+`roles/app-backups` (phase 19, `make app-backups`, opt-in) dumps roomler-ai, roomler and bauleiter every night on mars, restore-tests each one weekly, keeps age-encrypted copies on Drive, and mails an alert when any backup job on mars fails, warns or goes stale, TickyTack's and LGR's own jobs included. The role's `README.md` is the runbook (`app-backup <app> status|backup|restore-test|restore`). Dumps run on mars in a throwaway `mongo:7` container through a port-forward, **never inside `mongodb-0`**: a mongodump there OOM-killed TickyTack's mongod on 2026-11-28. The restore test's throwaway mongod runs with the TTL monitor off; with it on, TTL collections lose documents mid-restore and a good dump reads as bad. `BackupStale` exists because roomler's old backup stopped for 86 days, unnoticed, when its crontab lines went missing.
+
 ## Commit etiquette
 
 This repo is **public** (`github.com/gjovanov/k8s-cluster-multi`). When committing:

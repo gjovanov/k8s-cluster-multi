@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# app-backup: MongoDB backups of the cluster's apps, on mars (roles/app-backups, k8s-cluster-multi).
+#
+#   app-backup list                                              the apps configured here
+#   app-backup <app> backup [--label pre-<what>] [--no-offsite]  a dump (cron: --label nightly)
+#   app-backup <app> restore-test [<archive>] [--no-offsite]     restore into a throwaway mongod
+#   app-backup <app> restore <archive> [--execute]               put it back (a dry run without --execute)
+#   app-backup <app> status                                      how the last runs went
+set -euo pipefail
+# cron's PATH is /usr/bin:/bin, and kubectl, age and rclone live in /usr/local/bin.
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
+CONF="${APP_BACKUP_CONFIG_DIR:-$HOME/.config/app-backups}"
+LIB="${APP_BACKUP_LIB:-$HOME/.local/lib/app-backups}"
+usage() { sed -n '2,8p' "$0"; }
+
+case "${1:-}" in
+  "" | -h | --help) usage; exit 0 ;;
+  list)
+    for f in "$CONF"/*.env; do
+      [ -e "$f" ] || continue
+      n="$(basename "$f" .env)"
+      [ "$n" = offsite ] || echo "$n"
+    done
+    exit 0
+    ;;
+esac
+APP_NAME="$1"
+JOB="${2:-}"
+shift
+[ $# -gt 0 ] && shift
+if ! [[ "$APP_NAME" =~ ^[a-z0-9][a-z0-9-]*$ ]] || [ "$APP_NAME" = offsite ]; then echo "not an app name: $APP_NAME" >&2; exit 2; fi
+export APP_CONFIG_FILE="$CONF/$APP_NAME.env"
+[ -r "$APP_CONFIG_FILE" ] || { echo "no app $APP_NAME here: $APP_CONFIG_FILE is missing (see: app-backup list)" >&2; exit 2; }
+case "$JOB" in
+  backup) exec bash "$LIB/backup.sh" "$@" ;;
+  restore-test) exec bash "$LIB/restore-test.sh" "$@" ;;
+  restore) exec bash "$LIB/restore.sh" "$@" ;;
+  status)
+    for f in "$HOME/backups/$APP_NAME/status/"*.json; do
+      [ -e "$f" ] || continue
+      printf '%s: ' "$(basename "$f" .json)"
+      cat "$f"
+    done
+    ;;
+  *) usage >&2; exit 2 ;;
+esac

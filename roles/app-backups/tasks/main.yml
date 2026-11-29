@@ -1,0 +1,252 @@
+---
+# MongoDB backups of the cluster's apps, on mars (README.md in this role is the runbook): the
+# scripts, each app's settings, their cron entries, the status exporter and the alerts.
+
+- name: Check every app entry
+  ansible.builtin.assert:
+    that:
+      - item.name is match('^[a-z0-9][a-z0-9-]*$')
+      - item.name != 'offsite'
+      - item.namespace is defined and item.database is defined
+      - item.auth in ['secret', 'none']
+      - item.dump.hour is defined and item.dump.minute is defined
+      - item.restore_test.weekday is defined and item.restore_test.hour is defined and item.restore_test.minute is defined
+    fail_msg: >-
+      app_backups_apps entry {{ item.name | default('?') }}: a name of a-z, 0-9 and dashes, a namespace,
+      a database, auth secret or none, and dump and restore_test times
+    quiet: true
+  loop: "{{ app_backups_apps }}"
+  loop_control:
+    label: "{{ item.name | default('?') }}"
+
+- name: The rotation's arithmetic holds (tests/test-rotation.sh)
+  ansible.builtin.command: bash {{ role_path }}/tests/test-rotation.sh
+  become: false
+  changed_when: false
+
+# The roomler backups stopped on 2026-09-04 because their crontab lines went missing. A copy of
+# the crontab as it was, before this role adds to it, is cheap.
+- name: Keep a copy of the crontab as it is now
+  ansible.builtin.shell: |
+    set -euo pipefail
+    mkdir -p "{{ app_backups_root }}/crontab"
+    crontab -l > "{{ app_backups_root }}/crontab/crontab-$(date -u +%Y%m%dT%H%M%SZ)-app-backups.bak"
+  args:
+    executable: /bin/bash
+  become_user: "{{ host_user }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Directories for the command, the scripts and the settings
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ host_user }}"
+    group: "{{ host_user }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ home_dir }}/.local/bin", mode: "0755" }
+    - { path: "{{ app_backups_lib }}", mode: "0755" }
+    - { path: "{{ app_backups_config }}", mode: "0700" }
+
+- name: Each app's directories (dumps, log, status)
+  ansible.builtin.file:
+    path: "{{ app_backups_root }}/{{ item.0.name }}{{ item.1 }}"
+    state: directory
+    owner: "{{ host_user }}"
+    group: "{{ host_user }}"
+    mode: "0700"
+  loop: "{{ app_backups_apps | product(['', '/log', '/status']) | list }}"
+  loop_control:
+    label: "{{ item.0.name }}{{ item.1 }}"
+
+- name: The scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ app_backups_lib }}/{{ item }}"
+    owner: "{{ host_user }}"
+    group: "{{ host_user }}"
+    mode: "0755"
+  loop: [lib.sh, backup.sh, restore-test.sh, restore.sh]
+
+- name: The command, app-backup
+  ansible.builtin.copy:
+    src: app-backup
+    dest: "{{ home_dir }}/.local/bin/app-backup"
+    owner: "{{ host_user }}"
+    group: "{{ host_user }}"
+    mode: "0755"
+
+- name: Each app's settings (no secrets in them)
+  ansible.builtin.template:
+    src: app.env.j2
+    dest: "{{ app_backups_config }}/{{ item.name }}.env"
+    owner: "{{ host_user }}"
+    group: "{{ host_user }}"
+    mode: "0600"
+  loop: "{{ app_backups_apps }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# The recipient is a public key, but it is the host's business, not this public repo's: it is read
+# once from the file on mars that already holds it. Its private key is not on mars.
+- name: The offsite recipient, taken once from the file on mars that holds it
+  ansible.builtin.shell: |
+    set -euo pipefail
+    umask 077
+    src="{{ app_backups_age_recipient_source }}"
+    if [ ! -r "$src" ]; then
+      echo "no $src: write APP_BACKUP_AGE_RECIPIENT=<age1...> into {{ app_backups_config }}/offsite.env by hand" >&2
+      exit 1
+    fi
+    v="$(bash -c '. "$1"; printf "%s" "${!2:-}"' _ "$src" "{{ app_backups_age_recipient_key }}")"
+    case "$v" in
+      age1?*) ;;
+      *) echo "no age recipient ({{ app_backups_age_recipient_key }}) in $src" >&2; exit 1 ;;
+    esac
+    printf 'APP_BACKUP_AGE_RECIPIENT=%s\n' "$v" > "{{ app_backups_config }}/offsite.env.tmp"
+    mv "{{ app_backups_config }}/offsite.env.tmp" "{{ app_backups_config }}/offsite.env"
+  args:
+    executable: /bin/bash
+    creates: "{{ app_backups_config }}/offsite.env"
+  become_user: "{{ host_user }}"
+  no_log: true
+
+- name: The offsite settings stay the user's alone
+  ansible.builtin.file:
+    path: "{{ app_backups_config }}/offsite.env"
+    owner: "{{ host_user }}"
+    group: "{{ host_user }}"
+    mode: "0600"
+  when: not ansible_check_mode
+
+# ansible.builtin.cron adopts a hand-added line only when the whole line is the same; these are
+# new, so each gets its own `#Ansible: app-backup <app> <job>` entry.
+- name: Schedule each app's nightly dump
+  ansible.builtin.cron:
+    name: "app-backup {{ item.name }} backup"
+    user: "{{ host_user }}"
+    minute: "{{ item.dump.minute }}"
+    hour: "{{ item.dump.hour }}"
+    job: "$HOME/.local/bin/app-backup {{ item.name }} backup >> {{ app_backups_root }}/{{ item.name }}/log/backup.log 2>&1"
+  loop: "{{ app_backups_apps }}"
+  loop_control:
+    label: "{{ item.name }} {{ item.dump.hour }}:{{ item.dump.minute }}"
+
+- name: Schedule each app's weekly restore test
+  ansible.builtin.cron:
+    name: "app-backup {{ item.name }} restore-test"
+    user: "{{ host_user }}"
+    weekday: "{{ item.restore_test.weekday }}"
+    minute: "{{ item.restore_test.minute }}"
+    hour: "{{ item.restore_test.hour }}"
+    job: "$HOME/.local/bin/app-backup {{ item.name }} restore-test >> {{ app_backups_root }}/{{ item.name }}/log/restore-test.log 2>&1"
+  loop: "{{ app_backups_apps }}"
+  loop_control:
+    label: "{{ item.name }} day {{ item.restore_test.weekday }} {{ item.restore_test.hour }}:{{ item.restore_test.minute }}"
+
+# An app with no status file yet would read as "has not run" to the alerts within the hour. Its
+# first dump and restore test run here instead, and a failure shows below without stopping the
+# run: the exporter and the alerts still go in, and report it.
+- name: First dump of an app that has none yet
+  ansible.builtin.command: "{{ home_dir }}/.local/bin/app-backup {{ item.name }} backup --label first"
+  args:
+    creates: "{{ app_backups_root }}/{{ item.name }}/status/backup.json"
+  become_user: "{{ host_user }}"
+  register: app_backups_first_dump
+  failed_when: false
+  loop: "{{ app_backups_apps }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: not ansible_check_mode
+
+- name: First restore test of an app that has none yet
+  ansible.builtin.command: "{{ home_dir }}/.local/bin/app-backup {{ item.name }} restore-test"
+  args:
+    creates: "{{ app_backups_root }}/{{ item.name }}/status/restore-test.json"
+  become_user: "{{ host_user }}"
+  register: app_backups_first_test
+  failed_when: false
+  loop: "{{ app_backups_apps }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: not ansible_check_mode
+
+- name: What the first runs said
+  ansible.builtin.debug:
+    msg: "{{ item.item.name }}: {{ (item.stdout_lines | default(['already had one']))[-1] | default('') }}"
+  loop: "{{ (app_backups_first_dump.results | default([])) + (app_backups_first_test.results | default([])) }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: The status exporter
+  ansible.builtin.copy:
+    src: backup-status-exporter.sh
+    dest: /usr/local/bin/backup-status-exporter.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The jobs it reports on
+  ansible.builtin.template:
+    src: backup-status-exporter.conf.j2
+    dest: /etc/backup-status-exporter.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The collector's metric file directory (roles/host-hardening makes it too)
+  ansible.builtin.file:
+    path: /var/lib/node_exporter/textfile_collector
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Schedule the status exporter (root, every five minutes)
+  ansible.builtin.cron:
+    name: backup-status-exporter
+    user: root
+    minute: "*/5"
+    hour: "*"
+    job: "/usr/local/bin/backup-status-exporter.sh > /var/log/backup-status-exporter.log 2>&1"
+
+- name: Run the exporter now
+  ansible.builtin.command: /usr/local/bin/backup-status-exporter.sh
+  register: app_backups_export
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: What the exporter says
+  ansible.builtin.debug:
+    msg: "{{ app_backups_export.stdout | default('') }}"
+  when: not ansible_check_mode
+
+- name: Render the backup alerts
+  ansible.builtin.template:
+    src: backup-rules.yml.j2
+    dest: "{{ app_backups_config }}/backup-rules.yml"
+    owner: "{{ host_user }}"
+    group: "{{ host_user }}"
+    mode: "0644"
+
+- name: Apply the backup alerts
+  ansible.builtin.command: kubectl apply -f {{ app_backups_config }}/backup-rules.yml
+  become_user: "{{ host_user }}"
+  environment:
+    KUBECONFIG: "{{ home_dir }}/.kube/config"
+  register: app_backups_rules
+  changed_when: "'unchanged' not in app_backups_rules.stdout"
+  when: not ansible_check_mode
+
+- name: The collector serves the backup metrics
+  ansible.builtin.uri:
+    url: "http://{{ bare_metal_hosts[app_backups_metrics_instance].wg_ip }}:{{ host_metrics_port }}/metrics"
+    return_content: true
+  register: app_backups_probe
+  retries: 6
+  delay: 5
+  until: >-
+    app_backups_probe.status | default(0) == 200
+    and 'backup_status_exporter_last_run_timestamp_seconds' in (app_backups_probe.content | default(''))
+  when: not ansible_check_mode
