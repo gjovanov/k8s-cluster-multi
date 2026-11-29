@@ -8,10 +8,20 @@ the same way.
 | App | Database | Auth | Dump (mars time) | Restore test | Off mars | Kept on mars / off mars |
 |---|---|---|---|---|---|---|
 | roomler-ai | `roomler2` | root, from `mongodb-secret` | 02:10 | Sun 05:10 | `gdrive:Roomler-AI/Backups` | 14 days, Sundays 35 / 3 days, Sundays 14 |
-| roomler | `roomlerdb` | none | 02:15 | Sun 05:20 | `gdrive:Roomler/Backups` | 14 / 35, both |
 | bauleiter | `bauleiter` | root, from `mongodb-secret` | 02:20 | Sun 05:25 | `gdrive:Bauleiter/Backups` | 14 / 35, both |
 
 The list is `app_backups_apps` in `defaults/main.yml`: add an app there and run `make app-backups`.
+
+An app retired with its backup moves to `app_backups_retired`, its entry unchanged. The role takes
+out its cron entries and the alerts stop watching it. Its settings file stays, marked
+`APP_RETIRED=1` (`app-backup list` says so), so `app-backup <app> restore-test <archive>` and
+`restore` still work. Its dumps stay on mars and on the remote, and nothing rotates them any more.
+To back it up again, move the entry back and run `make app-backups`.
+
+Retired: **roomler**, the legacy app, at zero replicas since 2026-11-29 (roomler-deploy's README,
+"Retired"). Its last dump is the one labelled `final`. Its uploads and its app image were kept in
+`~/backups/roomler/uploads/` and `image/`, and the uploads, age-encrypted, also in
+`gdrive:Roomler/Backups/uploads`.
 
 ## How a dump is taken
 
@@ -105,8 +115,8 @@ failure.
   from 2026-02-25.
 - roomler-ai had none.
 
-Not covered yet: uploaded files (roomler-ai's MinIO, the `roomler-uploads` volume) and regal's and
-roomler-ai-promo's volumes.
+Not covered yet: uploaded files (roomler-ai's MinIO) and regal's and roomler-ai-promo's volumes.
+roomler's `roomler-uploads` volume was copied once, when the app was retired.
 
 ## Tests
 

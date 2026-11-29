@@ -46,20 +46,6 @@ app_backups_apps:
     restore_memory: 2g
     dump: { hour: "2", minute: "10" }
     restore_test: { weekday: "0", hour: "5", minute: "10" }
-  - name: roomler
-    namespace: roomler
-    database: roomlerdb
-    auth: none
-    required: [users]
-    min_bytes: 10240
-    keep_days: 14
-    keep_sunday_days: 35
-    offsite_remote: "gdrive:Roomler/Backups"
-    offsite_keep_days: 14
-    offsite_keep_sunday_days: 35
-    restore_memory: 1g
-    dump: { hour: "2", minute: "15" }
-    restore_test: { weekday: "0", hour: "5", minute: "20" }
   # Empty since its volume was made again on 2026-05-04: 33 collections, no documents (the dump of
   # 2026-02-25 in ~/ares-migration/backup/mongodb/ holds the 80 documents from before). Dumped
   # anyway: the day it holds data, it is already backed up. Name its required collections then.
@@ -77,6 +63,30 @@ app_backups_apps:
     restore_memory: 1g
     dump: { hour: "2", minute: "20" }
     restore_test: { weekday: "0", hour: "5", minute: "25" }
+
+# Apps retired with their backups: an entry moves here from app_backups_apps unchanged. The role
+# takes out its two cron entries, and the exporter and the alerts stop watching it. Its settings
+# file stays, marked retired, so `app-backup <app> restore-test <archive>` and `restore` still
+# work; its dumps stay on mars and on the remote, and nothing rotates them any more. To back it up
+# again, move the entry back.
+app_backups_retired:
+  # The legacy app, at zero replicas since 2026-11-29 (roomler-deploy's README, "Retired"). Its last
+  # dump is labelled "final"; its uploads and its image are in ~/backups/roomler/uploads/ and
+  # image/, the uploads also in gdrive:Roomler/Backups/uploads.
+  - name: roomler
+    namespace: roomler
+    database: roomlerdb
+    auth: none
+    required: [users]
+    min_bytes: 10240
+    keep_days: 14
+    keep_sunday_days: 35
+    offsite_remote: "gdrive:Roomler/Backups"
+    offsite_keep_days: 14
+    offsite_keep_sunday_days: 35
+    restore_memory: 1g
+    dump: { hour: "2", minute: "15" }
+    restore_test: { weekday: "0", hour: "5", minute: "20" }
 
 # The host whose collector serves the backup metrics (its `instance` label in Prometheus).
 app_backups_metrics_instance: mars
