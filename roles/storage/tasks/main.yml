@@ -1,0 +1,62 @@
+---
+# The cluster's StorageClasses (README.md in this role is the convention an app follows).
+# Runs on mars with the host user's kubeconfig (phase 12 put it there).
+
+- name: Check every class entry
+  ansible.builtin.assert:
+    that:
+      - item.name is match('^[a-z0-9][a-z0-9-]*$')
+      - item.tier is defined
+      - item.description is defined
+    fail_msg: "storage_classes entry {{ item.name | default('?') }}: a name of a-z, 0-9 and dashes, a tier and a description"
+    quiet: true
+  loop: "{{ storage_classes }}"
+  loop_control:
+    label: "{{ item.name | default('?') }}"
+
+# Rendered in check mode too, so `--check` can ask the API server (the next task) what a real
+# run would meet. It writes one file under /tmp and nothing else.
+- name: Render the StorageClasses
+  ansible.builtin.template:
+    src: storage-classes.yml.j2
+    dest: /tmp/storage-classes.yml
+    mode: "0644"
+  check_mode: false
+
+# The fields of a StorageClass cannot be changed once it exists. A server-side dry run says so
+# before anything is applied, and a run that changes nothing passes it.
+- name: The StorageClasses are accepted by the API server
+  ansible.builtin.command:
+    cmd: kubectl apply --dry-run=server -f /tmp/storage-classes.yml
+  environment:
+    KUBECONFIG: "{{ home_dir }}/.kube/config"
+  become: true
+  become_user: "{{ host_user }}"
+  changed_when: false
+  check_mode: false
+
+- name: Apply the StorageClasses
+  ansible.builtin.command:
+    cmd: kubectl apply -f /tmp/storage-classes.yml
+  environment:
+    KUBECONFIG: "{{ home_dir }}/.kube/config"
+  become: true
+  become_user: "{{ host_user }}"
+  register: storage_apply
+  changed_when: "'created' in storage_apply.stdout or 'configured' in storage_apply.stdout"
+
+- name: Every class is there, and none is the default
+  ansible.builtin.command:
+    cmd: >-
+      kubectl get storageclass {{ item.name }}
+      -o jsonpath={.provisioner}/{.volumeBindingMode}/{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}
+  environment:
+    KUBECONFIG: "{{ home_dir }}/.kube/config"
+  become: true
+  become_user: "{{ host_user }}"
+  register: storage_get
+  changed_when: false
+  failed_when: storage_get.stdout != 'kubernetes.io/no-provisioner/WaitForFirstConsumer/false'
+  loop: "{{ storage_classes }}"
+  loop_control:
+    label: "{{ item.name }}"

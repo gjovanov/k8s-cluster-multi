@@ -1,0 +1,15 @@
+---
+# The StorageClasses of the cluster. None of them is the default class: a claim that names no
+# class keeps getting none, which is what the hand-made hostPath volumes of the older apps rely on
+# (their claims say storageClassName: "").
+#
+# Every class here is `kubernetes.io/no-provisioner`: nothing makes a volume on demand. A class is
+# a name for a tier of disk, and the PersistentVolumes of that class are made by hand.
+storage_classes:
+  # Local volumes on the workers of the fast tier (node label tier=high-performance): the worker
+  # VMs on zeus and jupiter, whose disks are files on the host's NVMe RAID 1.
+  - name: local-high-performance
+    tier: high-performance
+    description: >-
+      Hand-made local volumes on the NVMe-backed workers (node label tier=high-performance).
+      Not replicated: the pod lives and dies with its node.

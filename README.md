@@ -260,6 +260,15 @@ make phase14
 ```
 Runs automated health checks: VM status, WireGuard peers, cross-host connectivity, K8s node readiness, Cilium agents, COTURN pods, iptables rules, and monitoring stack.
 
+### Phase 20: Storage classes
+```bash
+make storage
+```
+The cluster has no dynamic provisioner: an app's volume is a PersistentVolume written by hand in the app's deploy repository and pinned to one worker. This phase adds the class such a volume names:
+- **`local-high-performance`**: local volumes on the workers of the fast tier (`tier=high-performance`: k8s-worker-2 on zeus, k8s-worker-3 on jupiter), whose disks sit on the host's NVMe RAID 1. `kubernetes.io/no-provisioner`, `WaitForFirstConsumer`, `Retain`, not the default class.
+
+[`roles/storage/README.md`](roles/storage/README.md) holds the convention an app follows, with the volume and the claim to copy.
+
 ## Diagrams
 
 All diagrams are in Mermaid format. View them on GitHub (auto-rendered), with VS Code Mermaid extension, or at [mermaid.live](https://mermaid.live).

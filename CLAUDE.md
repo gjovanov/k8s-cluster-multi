@@ -87,6 +87,10 @@ Diagnostic that nailed the 2026-05-01 outage: synthetic DHCP DISCOVER from a Pyt
 
 `roles/app-backups` (phase 19, `make app-backups`, opt-in) dumps roomler-ai, roomler and bauleiter every night on mars, restore-tests each one weekly, keeps age-encrypted copies on Drive, and mails an alert when any backup job on mars fails, warns or goes stale, TickyTack's and LGR's own jobs included. The role's `README.md` is the runbook (`app-backup <app> status|backup|restore-test|restore`). Dumps run on mars in a throwaway `mongo:7` container through a port-forward, **never inside `mongodb-0`**: a mongodump there OOM-killed TickyTack's mongod on 2026-11-28. The restore test's throwaway mongod runs with the TTL monitor off; with it on, TTL collections lose documents mid-restore and a good dump reads as bad. `BackupStale` exists because roomler's old backup stopped for 86 days, unnoticed, when its crontab lines went missing.
 
+## Storage (no provisioner; one class for the fast tier)
+
+Nothing in the cluster makes a volume on demand. An app's volume is a PersistentVolume written by hand in the app's deploy repository (`k8s/storage/`, applied once, kept out of the kustomization so a prune cannot delete it), pinned to one worker, `Retain`. `roles/storage` (phase 20, `make storage`) holds the classes: today one, **`local-high-performance`**, for `local` volumes on k8s-worker-2 (zeus) and k8s-worker-3 (jupiter), the NVMe-backed workers. It is `kubernetes.io/no-provisioner` with `WaitForFirstConsumer`, and it is **not** the default class: the older apps' claims say `storageClassName: ""` and their hostPath volumes carry no class, and both stay as they are. The role's `README.md` is the convention, with the volume and the claim to copy. Three things it says that cost time when missed: the directory of a `local` volume must exist on the worker before the pod starts; `capacity` is a label and not a quota (the directory shares the worker's root disk); and a volume is reserved for its claim with `claimRef`, since several apps share the class.
+
 ## Commit etiquette
 
 This repo is **public** (`github.com/gjovanov/k8s-cluster-multi`). When committing:
