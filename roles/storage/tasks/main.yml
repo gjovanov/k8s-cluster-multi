@@ -45,11 +45,18 @@
   register: storage_apply
   changed_when: "'created' in storage_apply.stdout or 'configured' in storage_apply.stdout"
 
+# argv, not cmd: the command module splits a cmd string the way a shell would, and that takes the
+# backslashes out of the annotation's key. The jsonpath then asks for a key that is not there and
+# prints nothing for it.
 - name: Every class is there, and none is the default
   ansible.builtin.command:
-    cmd: >-
-      kubectl get storageclass {{ item.name }}
-      -o jsonpath={.provisioner}/{.volumeBindingMode}/{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}
+    argv:
+      - kubectl
+      - get
+      - storageclass
+      - "{{ item.name }}"
+      - -o
+      - 'jsonpath={.provisioner}/{.volumeBindingMode}/{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}'
   environment:
     KUBECONFIG: "{{ home_dir }}/.kube/config"
   become: true
