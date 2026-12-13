@@ -1,0 +1,16 @@
+---
+# Phase 20: the cluster's StorageClasses.
+#
+# The cluster has no dynamic provisioner. An app's volume is a PersistentVolume made by hand in
+# the app's deploy repository and pinned to one worker; this phase gives such a volume a class to
+# name, so a claim says which tier of disk it wants. Run alone:
+#
+#   make storage
+#
+# The convention an app follows: roles/storage/README.md.
+
+- name: "Phase 20: Storage classes"
+  hosts: mars
+  become: true
+  roles:
+    - role: storage

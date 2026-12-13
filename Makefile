@@ -2,6 +2,7 @@
 .PHONY: phase0 phase1 phase2 phase3 phase4 phase5 phase6 phase7 phase8 phase9 phase10 phase11 phase12 phase13 phase14
 .PHONY: ssh-master-1 ssh-master-2 ssh-master-3 ssh-worker-1 ssh-worker-2 ssh-worker-3
 .PHONY: kubectl grafana-tunnel convert-putty-key
+.PHONY: storage
 
 SHELL := /bin/bash
 PLAYBOOKS := playbooks
@@ -119,6 +120,9 @@ published-port-guard: ## Phase 18 (opt-in): container-published ports closed to 
 
 app-backups: ## Phase 19 (opt-in): nightly MongoDB dumps of the apps on mars, restore tests, backup alerts by mail
 	ansible-playbook $(PLAYBOOKS)/19-app-backups.yml
+
+storage: ## Phase 20: the StorageClasses (local-high-performance: hand-made local volumes on the NVMe-backed workers)
+	ansible-playbook $(PLAYBOOKS)/20-storage.yml
 
 verify: ## Run verification script
 	bash $(SCRIPTS)/verify-cluster.sh

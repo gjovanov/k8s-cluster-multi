@@ -1,0 +1,22 @@
+{% for class in storage_classes %}
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ class.name }}
+  labels:
+    app.kubernetes.io/managed-by: k8s-cluster-multi
+    tier: {{ class.tier }}
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "false"
+    description: {{ class.description | trim | to_json }}
+# No volume is made on demand: the PersistentVolumes of this class are written by hand.
+provisioner: kubernetes.io/no-provisioner
+# A claim is bound only when a pod asks for it, so the scheduler places the pod on the node
+# that holds the volume instead of binding first and finding the pod unschedulable.
+volumeBindingMode: WaitForFirstConsumer
+# What a hand-made volume should say as well (persistentVolumeReclaimPolicy: Retain): deleting
+# a claim never deletes data.
+reclaimPolicy: Retain
+allowVolumeExpansion: false
+{% endfor %}
